@@ -20,9 +20,15 @@ h1.title{color:var(--gold);-webkit-text-stroke:2px var(--red);text-shadow:2px 2p
 .stat{font-weight:800;font-size:15px}
 .stat b{color:var(--gold)}
 #text{font-size:28px;letter-spacing:4px;text-align:center;font-weight:700;line-height:1.6;word-spacing:14px}
+#text .word{display:inline-block;white-space:nowrap}
 #text .done{color:#5fd16a}
 #text .cur{background:var(--gold);color:var(--bg1);border-radius:4px}
 #text .todo{color:#5f77a6}
+.lock{opacity:.4;filter:grayscale(1)}
+.popupWrap{position:fixed;inset:0;background:rgba(10,20,50,.7);display:flex;align-items:center;justify-content:center;z-index:50}
+.popupCard{background:var(--card);border-radius:20px;padding:30px 40px;text-align:center;box-shadow:0 10px 40px rgba(0,0,0,.5)}
+.popupCard img{width:90px;height:90px;animation:popIn .5s cubic-bezier(.34,1.56,.64,1)}
+@keyframes popIn{0%{transform:scale(0) rotate(-20deg);opacity:0}70%{transform:scale(1.15) rotate(6deg);opacity:1}100%{transform:scale(1) rotate(0)}}
 .keys{display:flex;justify-content:center;gap:8px;margin-top:20px}
 .key{width:46px;height:46px;border-radius:8px;display:flex;align-items:center;justify-content:center;font-weight:800;color:#fff;background:#163f80;box-shadow:0 4px 0 rgba(0,0,0,.35)}
 .key.hot{box-shadow:0 0 0 3px #fff inset,0 4px 0 rgba(0,0,0,.35)}
@@ -44,26 +50,32 @@ const FINGER={q:0,a:0,z:0,'1':0, w:1,s:1,x:1,'2':1, e:2,d:2,c:2,'3':2,
  i:5,k:5,'8':5, o:6,l:6,'9':6, p:7,'0':7,' ':8};
 const ZONE_C=[...COLORS,'#ced4da'];
 
-const LESSONS=[
- {name:'Domácí řada',keys:'asdfghjkl'},
- {name:'Horní řada',keys:'qwertyuiop'},
- {name:'Dolní řada',keys:'zxcvbnm'},
- {name:'Slova',words:['auto','dum','kocka','pes','strom','voda','slunce','kolo','mic','lampa','okno','stul','kniha','ruka','noha','vlak','letadlo','jablko','mesic','hvezda']}
+// postupné stupně: pár písmen -> celá řada -> celá klávesnice -> diakritika -> slova
+const STAGES=[
+ {name:'1. Základ (f j)',keys:'fj'},
+ {name:'2. Domácí řada',keys:'asdfghjkl'},
+ {name:'3. Horní řada',keys:'asdfghjklqwertyuiop'},
+ {name:'4. Dolní řada',keys:'asdfghjklqwertyuiopzxcvbnm'},
+ {name:'5. Diakritika',keys:'asdfghjklqwertyuiopzxcvbnmáéíýůčďěňřšťž'},
+ {name:'6. Slova',words:['auto','dům','kočka','pes','strom','voda','slunce','kolo','míč','lampa','okno','stůl','kniha','ruka','noha','vlak','letadlo','jablko','měsíc','hvězda','řeka','žába','švestka','čáp']}
 ];
+const LESSONS=STAGES; // zachová kompatibilitu názvu
 
 const BADGES=[
  {id:'first',name:'První slova',icon:'⌨️',img:'badge_first',cond:p=>p.totalLessons>=1},
- {id:'lightning',name:'Bleskový prst',icon:'⚡',img:'badge_lightning',cond:p=>p.bestWpm>=20},
+ {id:'lightning',name:'Bleskový prst',icon:'⚡',img:'badge_lightning',cond:p=>p.bestWpm>=35},
  {id:'wpm50',name:'Rychlost 50 WPM',icon:'🚀',img:'badge_wpm50',cond:p=>p.bestWpm>=50},
  {id:'noerr',name:'Bez chyby',icon:'✅',img:'badge_noerr',cond:p=>p.perfectLessons>=1},
- {id:'acc100',name:'100% Accuracy',icon:'🎯',img:'badge_acc100',cond:p=>p.perfectLessons>=3},
+ {id:'acc100',name:'100% Accuracy',icon:'🎯',img:'badge_acc100',cond:p=>p.perfectLessons>=8},
  {id:'wpm100',name:'100 WPM Hyper',icon:'🔥',cond:p=>p.bestWpm>=100},
- {id:'marathon',name:'Maratonec',icon:'👟',cond:p=>p.totalLessons>=20},
+ {id:'marathon',name:'Maratonec',icon:'👟',cond:p=>p.totalLessons>=30},
  {id:'streak',name:'Denní série',icon:'📅',img:'badge_streak',cond:p=>p.streak>=3},
  {id:'record',name:'Nový rekord',icon:'🏆',img:'badge_record',cond:p=>p.newRecord},
- {id:'level',name:'Level up',icon:'⭐',img:'badge_level',cond:p=>p.totalLessons>=10}
+ {id:'level',name:'Level up',icon:'⭐',img:'badge_level',cond:p=>p.leveledUp}
 ];
 function badgeHtml(b){return b.img?`<img src="${ICONS[b.img]}" style="width:40px;height:40px">`:b.icon;}
+
+function baseChar(c){return c.normalize('NFD').replace(/[\u0300-\u036f]/g,'');}
 
 function genText(l){
  if(l.words){let s=[];while(s.join(' ').length<70)s.push(l.words[Math.floor(Math.random()*l.words.length)]);return s.join(' ');}
@@ -73,8 +85,19 @@ function genText(l){
 
 function checkBadges(p){
  p.newRecord=p.bestWpm===p.lastWpm&&p.totalLessons>1;
+ const before=new Set(p.badges);
  BADGES.forEach(b=>{if(b.cond(p)&&!p.badges.includes(b.id))p.badges.push(b.id);});
- p.newRecord=false;
+ const fresh=p.badges.filter(id=>!before.has(id));
+ p.newRecord=false;p.leveledUp=false;
+ return fresh;
+}
+
+function updateStreak(p){
+ const today=new Date().toDateString();
+ if(p.lastPlayDate===today)return; // už dnes hrál, série se nemění
+ const y=new Date();y.setDate(y.getDate()-1);
+ if(p.lastPlayDate===y.toDateString())p.streak++;else p.streak=1;
+ p.lastPlayDate=today;
 }
 
 function render(){
@@ -100,7 +123,7 @@ function renderProfiles(app){
 function addProfile(){
  const n=document.getElementById('nm').value.trim();if(!n)return;
  const id=Date.now().toString();
- data.profiles.push({id,name:n,color:COLORS[data.profiles.length%COLORS.length],bestWpm:0,lastWpm:0,totalLessons:0,perfectLessons:0,streak:1,badges:[],newRecord:false});
+ data.profiles.push({id,name:n,color:COLORS[data.profiles.length%COLORS.length],bestWpm:0,lastWpm:0,totalLessons:0,perfectLessons:0,streak:0,lastPlayDate:null,unlocked:0,badges:[],newRecord:false,leveledUp:false});
  save();pid=id;render();
 }
 
@@ -112,35 +135,48 @@ function renderHome(app){
  <div class="card"><div class="badges">${BADGES.map(b=>`<div class="badge ${p.badges.includes(b.id)?'on':''}" title="${b.name}">${badgeHtml(b)}</div>`).join('')}</div></div>
  <button class="btn ghost" onclick="pid=null;render()"><img src="${ICONS.icon_home}" style="width:18px;vertical-align:-3px;margin-right:6px">Změnit profil</button>`;
  const box=document.getElementById('lessons');
- LESSONS.forEach((l,i)=>{
-  const b=document.createElement('button');b.className='btn';b.textContent=l.name;
-  b.onclick=()=>startLesson(i);box.appendChild(b);
+ STAGES.forEach((l,i)=>{
+  const locked=i>p.unlocked;
+  const b=document.createElement('button');
+  b.className='btn'+(locked?' ghost lock':'');
+  b.innerHTML=(locked?`<img src="${ICONS.icon_zamek}" style="width:16px;vertical-align:-3px;margin-right:6px">`:'')+l.name;
+  if(!locked)b.onclick=()=>startLesson(i);
+  box.appendChild(b);
  });
 }
 
 function startLesson(i){
- lesson=LESSONS[i];text=genText(lesson);pos=0;errs=0;combo=0;t0=null;render();
+ stageIdx=i;lesson=STAGES[i];text=genText(lesson);pos=0;errs=0;combo=0;t0=null;render();
  document.addEventListener('keydown',onKey);
 }
+let stageIdx=0;
 
 function renderPractice(app){
  const p=profile();
- const chars=[...text].map((c,i)=>{
-  const cls=i<pos?'done':i===pos?'cur':'todo';
-  return `<span class="${cls}">${c===' '?'&nbsp;':c}</span>`;
+ // zalomení jen mezi slovy - písmena jednoho slova drží pohromadě (white-space:nowrap)
+ const words=text.split(' ');
+ let idx=0;
+ const chars=words.map(w=>{
+  const letters=[...w].map(c=>{
+   const cls=idx<pos?'done':idx===pos?'cur':'todo';idx++;
+   return `<span class="${cls}">${c}</span>`;
+  }).join('');
+  const spaceCls=idx<pos?'done':idx===pos?'cur':'todo';
+  const space=idx<text.length?(()=>{idx++;return `<span class="${spaceCls}">&nbsp;</span>`;})():'';
+  return `<span class="word">${letters}</span>${space}`;
  }).join('');
  const next=text[pos]||' ';
- const zc=ZONE_C[FINGER[next]??8];
+ const hotBase=baseChar(next).toLowerCase();
  app.innerHTML=`<h1 class="title">${lesson.name.toUpperCase()}</h1>
  <div class="card"><div class="row stat"><span>CHYBY <b>${errs}</b></span><span>SÉRIE <b>×${combo}</b></span></div>
  <div id="text" style="margin:18px 0">${chars}</div>
- <div class="keys">${renderKeyRow(next)}</div>
+ <div class="keys">${renderKeyRow(hotBase)}</div>
  <div style="text-align:center;margin-top:10px"><img src="${ICONS.icon_prsty}" style="width:44px"></div></div>
  <button class="btn ghost" onclick="stopLesson()">Zpět</button>`;
 }
-function renderKeyRow(next){
+function renderKeyRow(hotBase){
  const row='qwertyuiop';
- return [...row].map(k=>`<div class="key ${k===next?'hot':''}" style="background:${ZONE_C[FINGER[k]]}">${k}</div>`).join('');
+ return [...row].map(k=>`<div class="key ${k===hotBase?'hot':''}" style="background:${ZONE_C[FINGER[k]]}">${k}</div>`).join('');
 }
 
 function onKey(e){
@@ -163,8 +199,12 @@ function finishLesson(){
  const p=profile();
  p.lastWpm=wpm;p.bestWpm=Math.max(p.bestWpm,wpm);p.totalLessons++;
  if(acc===100)p.perfectLessons++;
- checkBadges(p);save();
- lastResult={wpm,acc,errs};
+ updateStreak(p);
+ // postup na další stupeň: dokončení aktuálního (nejvyššího odemčeného) stupně s přesností >=85%
+ if(stageIdx===p.unlocked&&acc>=85&&p.unlocked<STAGES.length-1){p.unlocked++;p.leveledUp=true;}
+ const newBadges=checkBadges(p);
+ save();
+ lastResult={wpm,acc,errs,newBadges};
  lesson='result';render();
 }
 let lastResult={};
@@ -178,6 +218,18 @@ function renderResult(app){
  <span>CHYBY <b style="color:var(--gold)">${lastResult.errs}</b></span>
  </div>
  <div style="margin-top:20px"><button class="btn" onclick="lesson=null;render()">Zpět na lekce</button></div></div>`;
+ if(lastResult.newBadges&&lastResult.newBadges.length){
+  showBadgePopup(lastResult.newBadges);
+  lastResult.newBadges=null; // ukázat jen jednou
+ }
+}
+function showBadgePopup(ids){
+ const b=BADGES.find(x=>x.id===ids[0]);if(!b)return;
+ const w=document.createElement('div');w.className='popupWrap';
+ w.innerHTML=`<div class="popupCard">${badgeHtml(b)}<div style="font-weight:800;margin-top:14px;font-size:18px">NOVÝ ODZNAK!</div>
+ <div style="color:var(--gold);font-weight:800;font-size:20px">${b.name}</div>
+ <button class="btn" style="margin-top:16px" onclick="this.closest('.popupWrap').remove()">Super!</button></div>`;
+ document.body.appendChild(w);
 }
 
 render();
