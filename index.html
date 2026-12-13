@@ -50,15 +50,18 @@ const FINGER={q:0,a:0,z:0,'1':0, w:1,s:1,x:1,'2':1, e:2,d:2,c:2,'3':2,
  i:5,k:5,'8':5, o:6,l:6,'9':6, p:7,'0':7,' ':8};
 const ZONE_C=[...COLORS,'#ced4da'];
 
-// postupné stupně: pár písmen -> celá řada -> celá klávesnice -> diakritika -> slova
-const STAGES=[
- {name:'1. Základ (f j)',keys:'fj'},
- {name:'2. Domácí řada',keys:'asdfghjkl'},
- {name:'3. Horní řada',keys:'asdfghjklqwertyuiop'},
- {name:'4. Dolní řada',keys:'asdfghjklqwertyuiopzxcvbnm'},
- {name:'5. Diakritika',keys:'asdfghjklqwertyuiopzxcvbnmáéíýůčďěňřšťž'},
- {name:'6. Slova',words:['auto','dům','kočka','pes','strom','voda','slunce','kolo','míč','lampa','okno','stůl','kniha','ruka','noha','vlak','letadlo','jablko','měsíc','hvězda','řeka','žába','švestka','čáp']}
-];
+// ZAV styl: malé krůčky, nová písmena postupně, nutná přesnost pro postup
+const NEW_LETTERS=[['f','j'],['d','k'],['s','l'],['a','g','h'],['e','i'],['r','u'],['t','y'],['w','o'],['q','p'],['v','m'],['c','n'],['x','z','b']];
+const STAGES=[];
+let cum='';
+NEW_LETTERS.forEach((pair,i)=>{
+ cum+=pair.join('');
+ STAGES.push({name:`${i+1}. Nová písmena: ${pair.join(' ').toUpperCase()}`,keys:cum});
+});
+STAGES.push({name:`${STAGES.length+1}. Diakritika`,keys:cum+'áéíýůčďěňřšťž'});
+STAGES.push({name:`${STAGES.length+1}. Krátká slova`,words:['auto','dům','kočka','pes','strom','voda','slunce','kolo','míč','lampa','okno','stůl']});
+STAGES.push({name:`${STAGES.length+1}. Delší slova`,words:['kniha','ruka','noha','vlak','letadlo','jablko','měsíc','hvězda','řeka','žába','švestka','čáp']});
+const PASS_ACCURACY=92; // ZAV: bez dosažení této přesnosti se nepostupuje dál
 const LESSONS=STAGES; // zachová kompatibilitu názvu
 
 const BADGES=[
@@ -110,7 +113,11 @@ function render(){
 
 function renderProfiles(app){
  app.innerHTML=`<h1 class="title">RYCHLÍK</h1><div class="card"><div class="row" id="plist"></div>
- <div class="row" style="margin-top:16px"><input id="nm" placeholder="Jméno hráče"><button class="btn" onclick="addProfile()">+ Nový profil</button></div></div>`;
+ <div class="row" style="margin-top:16px"><input id="nm" placeholder="Jméno hráče"><button class="btn" onclick="addProfile()">+ Nový profil</button></div>
+ <div class="row" style="margin-top:16px">
+  <button class="btn ghost" onclick="backupProfiles()">💾 Zálohovat postup</button>
+  <label class="btn ghost" style="cursor:pointer">📂 Nahrát zálohu<input type="file" accept="application/json" style="display:none" onchange="restoreProfiles(event)"></label>
+ </div></div>`;
  document.getElementById('nm').style.cssText='display:inline-block;padding:12px;border-radius:8px;border:none;font-size:15px';
  const list=document.getElementById('plist');
  data.profiles.forEach(p=>{
@@ -119,6 +126,28 @@ function renderProfiles(app){
   d.onclick=()=>{pid=p.id;lesson=null;render();};
   list.appendChild(d);
  });
+}
+function backupProfiles(){
+ const blob=new Blob([JSON.stringify(data,null,0)],{type:'application/json'});
+ const a=document.createElement('a');a.href=URL.createObjectURL(blob);
+ a.download='rychlik-zaloha.json';a.click();
+}
+function restoreProfiles(e){
+ const f=e.target.files[0];if(!f)return;
+ const r=new FileReader();
+ r.onload=()=>{
+  try{
+   const loaded=JSON.parse(r.result);
+   if(!loaded||!Array.isArray(loaded.profiles))throw 0;
+   loaded.profiles.forEach(lp=>{
+    const i=data.profiles.findIndex(p=>p.id===lp.id);
+    if(i>=0)data.profiles[i]=lp;else data.profiles.push(lp);
+   });
+   save();render();
+   alert('Záloha úspěšně načtena.');
+  }catch(err){alert('Tento soubor nejde načíst jako zálohu Rychlíka.');}
+ };
+ r.readAsText(f);
 }
 function addProfile(){
  const n=document.getElementById('nm').value.trim();if(!n)return;
@@ -200,11 +229,15 @@ function finishLesson(){
  p.lastWpm=wpm;p.bestWpm=Math.max(p.bestWpm,wpm);p.totalLessons++;
  if(acc===100)p.perfectLessons++;
  updateStreak(p);
- // postup na další stupeň: dokončení aktuálního (nejvyššího odemčeného) stupně s přesností >=85%
- if(stageIdx===p.unlocked&&acc>=85&&p.unlocked<STAGES.length-1){p.unlocked++;p.leveledUp=true;}
+ // ZAV princip: postup jen při dosažení požadované přesnosti na aktuálním (nejvyšším odemčeném) stupni
+ let passed=null;
+ if(stageIdx===p.unlocked){
+  passed=acc>=PASS_ACCURACY;
+  if(passed&&p.unlocked<STAGES.length-1){p.unlocked++;p.leveledUp=true;}
+ }
  const newBadges=checkBadges(p);
  save();
- lastResult={wpm,acc,errs,newBadges};
+ lastResult={wpm,acc,errs,newBadges,passed};
  lesson='result';render();
 }
 let lastResult={};
@@ -217,6 +250,8 @@ function renderResult(app){
  <span>PŘESNOST <b style="color:var(--gold)">${lastResult.acc}%</b></span>
  <span>CHYBY <b style="color:var(--gold)">${lastResult.errs}</b></span>
  </div>
+ ${lastResult.passed===false?`<div style="margin-top:14px;font-weight:700;color:#ff8a65">Potřebuješ přesnost alespoň ${PASS_ACCURACY}% pro postup (měl/a jsi ${lastResult.acc}%). Zkus to znovu!</div>`:''}
+ ${lastResult.passed===true?`<div style="margin-top:14px;font-weight:700;color:#5fd16a">Postupuješ na další stupeň! 🎉</div>`:''}
  <div style="margin-top:20px"><button class="btn" onclick="lesson=null;render()">Zpět na lekce</button></div></div>`;
  if(lastResult.newBadges&&lastResult.newBadges.length){
   showBadgePopup(lastResult.newBadges);
